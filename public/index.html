@@ -265,6 +265,18 @@
   </section>
 </main>
 
+<!-- ======================= PAID GATE: one call, one cent ======================= -->
+<section class="card card-pad" id="paidGate" style="margin-top:18px">
+  <div class="sec-label">Paid gate — one call, one cent</div>
+  <p style="margin:6px 0 12px">The step-by-step gate above is free to explore. The paid gate is the product: one <code>POST /api/gate</code> runs the whole loop — pre-check, evaluation, rewrites — and returns the verdict with the full audit trail. It costs <b>$0.01 USDC</b>, paid through Kite x402. The payer is a Kite Passport agent, and its identity plus the settlement go into the audit record.</p>
+  <div id="paidInfo" class="none">Checking payment status…</div>
+  <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px">
+    <button class="btn primary" id="paidBtn">Run the paid gate — $0.01</button>
+    <span class="hint" id="paidHint"></span>
+  </div>
+  <div id="paidOut" style="margin-top:12px"></div>
+</section>
+
 <footer id="how">
   <div class="cols">
     <div><h5>How it works</h5><p>SERV Reasoning (OpenServ) extracts a draft's checkable claims and judges them against the brief, then rewrites failing drafts from the evaluator's critique. Reppo's Evaluation API supplies the independent verdict: score, decision, confidence and a ship / review / block route.</p></div>
@@ -600,11 +612,63 @@ function downloadReport(passed, draft, journey) {
   URL.revokeObjectURL(a.href);
 }
 
+/* ---------- paid gate (Kite x402, $0.01 per gated draft) ---------- */
+function renderPaidInfo() {
+  const info = $("paidInfo");
+  const kite = state.status && state.status.kite;
+  if (!state.server) { info.textContent = "Standalone preview: start the server to use the paid gate."; return; }
+  if (!kite || !kite.enabled) {
+    info.innerHTML = `Payments are not configured on this server, so the paid gate runs free here. Set <code>KITE_PAY_TO</code> to enable the $0.01 x402 charge.`;
+    $("paidHint").textContent = "free while payments are off";
+    return;
+  }
+  info.innerHTML = `Price <b>$${esc(kite.priceUsdc)} USDC</b> · network <b>${esc(kite.network)}</b> · paid to <code>${esc(kite.payTo)}</code>`;
+  $("paidHint").textContent = "a Kite Passport agent pays, then retries with the receipt";
+}
+async function runPaidGate() {
+  const out = $("paidOut");
+  const btn = $("paidBtn");
+  btn.disabled = true; btn.textContent = "Running the paid gate…";
+  out.innerHTML = `<div class="none">Calling /api/gate…</div>`;
+  try {
+    const res = await fetch("/api/gate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ brief: $("brief").value, draft: $("draft").value, caseId: state.caseId }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 402) {
+      const term = (data.accepts && data.accepts[0]) || {};
+      const amount = term.maxAmountRequired ? (Number(term.maxAmountRequired) / 1e6).toFixed(2) : "?";
+      out.innerHTML = `<div class="draftbox"><b>402 — payment required.</b><br>
+        Amount: <b>$${amount} USDC</b> · network: <b>${esc(term.network || "")}</b><br>
+        Pay to: <code>${esc(term.payTo || "")}</code><br>
+        <span class="hint">A Kite Passport agent signs the payment and retries this call with the signature in the <code>X-Payment</code> header. No payment was taken.</span></div>`;
+      audit(`Paid gate asked for $${amount} USDC — no payment sent yet.`);
+      return;
+    }
+    if (!res.ok) throw new Error(data.error || `request failed (${res.status})`);
+    const journey = (data.rounds || []).map((r) => r.score).join(" → ");
+    const passed = data.verdict === "ship";
+    const pay = data.payment || {};
+    const txLink = pay.transaction ? `<a href="https://sepolia.basescan.org/tx/${esc(pay.transaction)}" target="_blank" rel="noopener">settlement</a>` : "settlement pending";
+    out.innerHTML = `<div class="draftbox"><b>${passed ? "Greenlit" : "Stopped after three rounds"}</b> — score journey ${journey} · ${data.roundsUsed} round(s)<br>
+      ${data.paid ? `Paid <b>$${esc(pay.amountUsdc || "")} USDC</b> by <code>${esc(pay.payer || "unknown payer")}</code> · ${txLink}` : `<span class="hint">Ran free — payments are not configured on this server.</span>`}</div>`;
+    (data.audit || []).forEach((a) => audit(esc(a.event) + " — " + esc(a.detail)));
+    audit(`<b>Paid gate ${passed ? "greenlit" : "stopped"}.</b> Score journey ${journey}.`);
+  } catch (e) {
+    out.innerHTML = `<div class="none" style="color:var(--red)">Paid gate failed: ${esc(e.message)}</div>`;
+  } finally {
+    btn.disabled = false; btn.textContent = "Run the paid gate — $0.01";
+  }
+}
+
 /* ---------- init ---------- */
 $("threshold").addEventListener("input", () => { $("thresholdOut").textContent = $("threshold").value; drawChart(); });
 $("brief").addEventListener("input", scheduleInstant);
 $("draft").addEventListener("input", scheduleInstant);
 $("runBtn").onclick = runGate;
+$("paidBtn").onclick = runPaidGate;
 document.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); runGate(); } });
 (async function init() {
   try {
@@ -622,7 +686,7 @@ document.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.
         ? "reppo live · serv demo"
         : "demo mode · simulated verdicts";
   if (state.cases.length) selectCase(state.cases[0].id); else { state.caseId = null; renderTabs(); }
-  drawChart(); renderInstant();
+  drawChart(); renderInstant(); renderPaidInfo();
 })();
 </script>
 </body>

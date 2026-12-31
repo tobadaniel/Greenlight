@@ -30,6 +30,8 @@ try {
 
 const { CASES } = require("./lib/cases");
 const { mode, handlePrecheck, handleEvaluate, handleRewrite } = require("./lib/handlers");
+const { kiteStatus } = require("./lib/kite");
+const { handlePaidGate } = require("./lib/gate");
 
 const PORT = process.env.PORT || 4173;
 const PUBLIC = path.join(__dirname, "public");
@@ -43,9 +45,9 @@ const MIME = {
   ".svg": "image/svg+xml",
 };
 
-function sendJSON(res, status, obj) {
+function sendJSON(res, status, obj, extraHeaders) {
   const body = JSON.stringify(obj);
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", ...(extraHeaders || {}) });
   res.end(body);
 }
 
@@ -69,10 +71,14 @@ const server = http.createServer(async (req, res) => {
   try {
     if (url.pathname === "/api/status") {
       const m = mode();
-      return sendJSON(res, 200, { ...m, live: m.serv && m.reppo });
+      return sendJSON(res, 200, { ...m, live: m.serv && m.reppo, kite: kiteStatus() });
     }
     if (url.pathname === "/api/cases") {
       return sendJSON(res, 200, { cases: CASES });
+    }
+    if (req.method === "POST" && url.pathname === "/api/gate") {
+      const r = await handlePaidGate(req.headers, await readBody(req));
+      return sendJSON(res, r.status, r.body, r.headers);
     }
     if (req.method === "POST" && url.pathname === "/api/precheck") {
       return sendJSON(res, 200, await handlePrecheck(await readBody(req)));

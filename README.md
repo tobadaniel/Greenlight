@@ -99,6 +99,9 @@ Keys (server-side only, never exposed to the browser):
 | `SERV_API_KEY` | console.openserv.ai → Settings → API Keys → Create secret key |
 | `REPPO_API_KEY` | eval.reppo.xyz → sidebar → API Key → Generate |
 | `SERV_MODEL` | optional, any model from the SERV catalog (default `gpt-5.4-mini`) |
+| `KITE_PAY_TO` | your EVM wallet — receives the $0.01 USDC per gated draft. Without it the paid gate runs free. |
+| `KITE_FACILITATOR_URL` | optional, default `https://x402.org/facilitator/` (testnets, no key). Mainnet: a facilitator with an account, e.g. Coinbase CDP. |
+| `KITE_NETWORK` / `KITE_ASSET` / `KITE_PRICE_USDC` | optional, defaults `base-sepolia` / USDC on Base Sepolia / `0.01` |
 
 **Demo mode:** with no keys set, Greenlight runs with clearly labelled
 simulated verdicts for the seeded cases (the badge in the top-right corner
@@ -115,6 +118,32 @@ cost: a gate API any agent framework can call before `send`, with the audit
 trail as the compliance record. The evaluation cost per gated document is
 cents; the cost of one shipped hallucination is not.
 
+## The paid gate — one call, one cent (Kite x402)
+
+`POST /api/gate` runs the whole loop server-side — pre-check, evaluation,
+rewrites up to 3 rounds — and returns the verdict, the score journey and
+the full audit trail in a single response. It is the API an agent
+framework calls before `send`.
+
+With `KITE_PAY_TO` set, the call costs **$0.01 USDC** through Kite x402
+(x402 v1, `exact` scheme):
+
+1. Caller POSTs with no `X-Payment` header → `402` with the payment terms
+   (amount, network, asset, pay-to address).
+2. The caller — a Kite Passport agent, or any x402 client — signs an
+   EIP-3009 `transferWithAuthorization` and retries with the signature as
+   base64 JSON in the `X-Payment` header.
+3. The server asks the facilitator to `/verify`, then `/settle`, then runs
+   the gate. The response carries a `PAYMENT-RESPONSE` header with the
+   settlement, and the payer's address and transaction hash join the audit
+   trail — Passport as the verified identity, x402 as the money.
+
+Without `KITE_PAY_TO` the gate runs free and the result says so; the demo
+never breaks. The default setup is Base Sepolia testnet with the public
+facilitator, so testing costs nothing — no keys, no real money. This is
+the GoKiteAI stack (gokite.ai), the Kite x SERV Builder Rewards partner,
+not the separate Kite-01 payments project.
+
 ## Layout
 
 ```
@@ -124,6 +153,8 @@ lib/reppo.js       Reppo Evaluation API client (submit + poll)
 lib/prompts.js     the SERV system prompts (pre-check + rewrite)
 lib/cases.js       the seeded cases, briefs and flawed drafts
 lib/fallback.js    demo-mode simulated verdicts + heuristic pre-check
+lib/gate.js        the gate as one server-side call + paid-gate wrapper
+lib/kite.js        Kite x402 seller (402 terms, verify, settle)
 public/index.html  the whole UI in one file (also works standalone)
 test/smoke.js      end-to-end smoke test of the gate loop
 ```
